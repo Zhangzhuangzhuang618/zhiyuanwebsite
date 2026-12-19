@@ -1,0 +1,107 @@
+// PLAYWRIGHT_MODULE=/path/to/playwright node tests/WorkflowTest.cjs
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { spawn } = require('node:child_process');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const net = require('node:net');
+(async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'case-editor-test-'));
+  const port = await new Promise(resolve => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+  const root = path.resolve(__dirname, '..');
+  const server = spawn('php', ['-d', 'upload_max_filesize=2M', '-d', 'post_max_size=8M', '-S', `127.0.0.1:${port}`, '-t', 'public', 'tests/AdminCaseEditorRouter.php'], { cwd: root, env: {...process.env, CASE_EDITOR_TEST_DIR: directory}, stdio:'ignore' });
+  let browser;
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    let ready = false;
+    for (let i=0;i<50;i++) { try { await fetch(base+'/test-admin/login'); ready=true; break; } catch { await new Promise(r=>setTimeout(r,100)); } }
+    assert(ready, 'test server starts');
+    browser = await chromium.launch({channel:'chrome', headless:true});
+    const context = await browser.newContext({viewport:{width:1280,height:1000}});
+    const page = await context.newPage();
+    page.setDefaultTimeout(6500);
+    await page.goto(base+'/test-admin/login');
+    await page.locator('[name=username]').fill('test');
+    await page.locator('[name=password]').fill('test-password');
+    await page.locator('button[type=submit]').click();
+    const errors=[];page.on('pageerror',e=>errors.push(e.message));
+    const click=text=>page.getByRole('button',{name:text,exact:true}).click();
+    const pane=page.locator('.flow-body');
+    const account='author-test';
+    const password=require('node:crypto').randomBytes(14).toString('hex');
+    await page.getByText('发布协作',{exact:true}).click();
+    await click('账号管理');await click('新增账号');
+    await pane.getByLabel('账号',{exact:true}).fill(account);
+    await pane.locator('input[type=password]').fill(password);
+    await Promise.all([page.waitForEvent('load'),click('确认保存')]);
+    const writer=await browser.newContext();
+    const response=await writer.request.post(base+'/test-admin/login',{form:{username:account,password}});
+    assert.equal(response.status(),200);
+    assert.equal((await writer.request.get(base+'/test-admin/settings')).status(),403);
+    const token=(await (await writer.request.get(base+'/test-admin/editorSession')).json()).csrf;
+    const illegal=await writer.request.post(base+'/test-admin/articleSave',{form:{_csrf:token,action:'publish',id:'1',revision:'0',privacy:'1'}});
+    assert.equal(illegal.status(),403);
+    await click('公共资料');await click('新增资料');
+    await pane.getByLabel('名称',{exact:true}).fill('跨区计费');
+    await pane.getByLabel('内容').fill('内部演练价');
+    await click('预览影响');
+    await Promise.all([page.waitForEvent('load'),click('确认更新')]);
+    await page.goto(base+'/test-admin/articleEdit?id=1');
+    const canvas=page.frameLocator('.case-canvas');
+    await canvas.locator('body[contenteditable=true]').waitFor();
+    await click('插入公共资料');await click('跟随更新');
+    await canvas.getByText('内部演练价').waitFor();
+    await click('审核与排期');await click('提交审核');
+    await page.locator('#flow-dialog').waitFor({state:'hidden'});
+    await page.reload();
+    await canvas.locator('section.zy-block-live-1').getByText('内部演练价').waitFor();
+    await click('审核与排期');await click('审核通过');
+    await page.locator('#flow-dialog').waitFor({state:'hidden'});
+    await click('审核与排期');
+    await pane.locator('[type=datetime-local]').fill('2099-10-01T10:00');
+    await pane.locator('[type=checkbox]').check();await click('确认排期');
+    await page.locator('#flow-dialog').waitFor({state:'hidden'});
+    await click('审核与排期');await click('取消排期');
+    await page.locator('#flow-dialog').waitFor({state:'hidden'});
+    await page.goto(base+'/test-admin/articles');
+    await page.locator('.choice').first().check();
+    await click('批量下架');
+    await pane.getByText(/已核对清单/).waitFor();
+    await page.locator('#flow-dialog header button').click();
+    await page.goto(base+'/test-admin/workflow');
+    await click('定时发布');
+    await page.getByText(/已取消/).waitFor();
+    const action=async form=>{
+      const r=await page.request.post(base+'/test-admin/workAction',{form:{_csrf:await page.locator('#flow input').inputValue(),...form}});
+      assert.equal(r.status(),200);
+      return r.json();
+    };
+    const merge={op:'merge',id:4,'rows[4]':0,'rows[5]':0,'rows[6]':0};
+    const preview=await action(merge);
+    assert.equal(preview.items.length,3);
+    const {run}=await action({...merge,hash:preview.hash});
+    const sitemap=async()=> (await fetch(base+'/sitemap.xml')).text();
+    const after=await sitemap();
+    assert(after.includes('/detail/news4.html'));
+    for(const id of [5,6]){
+      const url='/detail/news'+id+'.html';
+      assert(!after.includes(url));
+      const r=await fetch(base+url,{redirect:'manual'});
+      assert.equal(r.status,301);
+      assert.equal(new URL(r.headers.get('location'),base).pathname,'/detail/news4.html');
+    }
+    assert.equal((await fetch(base+'/detail/news4.html',{redirect:'manual'})).status,200);
+    await action({op:'undo',id:run,confirm:1});
+    const restored=await sitemap();
+    for(const id of [5,6])assert(restored.includes('/detail/news'+id+'.html'));
+    if(process.env.CASE_EDITOR_SCREENSHOT)await page.screenshot({path:process.env.CASE_EDITOR_SCREENSHOT+'.workflow.png'});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: browser login, permission, components, approval, schedule/cancel, batch selection, merge, 301, sitemap and undo');
+  } finally {
+    if(browser) await browser.close();
+    server.kill();
+    await new Promise(resolve=>server.once('exit',resolve));
+    rmSync(directory,{recursive:true,force:true});
+  }
+})().catch(e=>{console.error(e);process.exitCode=1;});

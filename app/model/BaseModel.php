@@ -9,6 +9,8 @@ abstract class BaseModel
     protected $table;
     protected $prefix;
     protected $connection;
+    // Public news/case reads must use the same scope for rows and counts.
+    protected $readScope = '';
 
     public function __construct()
     {
@@ -28,7 +30,7 @@ abstract class BaseModel
      */
     public function find($id, string $field = '*')
     {
-        $sql = "SELECT {$field} FROM " . $this->table() . " WHERE id = ?";
+        $sql = "SELECT {$field} FROM " . $this->table() . " WHERE id = ?" . ($this->readScope ? " AND {$this->readScope}" : '');
         $stmt = $this->connection->prepare($sql);
         $stmt->execute([$id]);
         return $stmt->fetch();
@@ -45,6 +47,7 @@ abstract class BaseModel
             $conditions[] = "`{$key}` = ?";
             $params[] = $value;
         }
+        if ($this->readScope) $conditions[] = $this->readScope;
         $sql = "SELECT {$field} FROM " . $this->table() . " WHERE " . implode(' AND ', $conditions) . " LIMIT 1";
         $stmt = $this->connection->prepare($sql);
         $stmt->execute($params);
@@ -73,6 +76,7 @@ abstract class BaseModel
             $sql .= " WHERE " . implode(' AND ', $conditions);
         }
 
+        if ($this->readScope) $sql .= ($where ? ' AND ' : ' WHERE ') . $this->readScope;
         if ($order) {
             $sql .= " ORDER BY {$order}";
         }
@@ -106,6 +110,7 @@ abstract class BaseModel
             }
             $sql .= " WHERE " . implode(' AND ', $conditions);
         }
+        if ($this->readScope) $sql .= ($where ? ' AND ' : ' WHERE ') . $this->readScope;
         $stmt = $this->connection->prepare($sql);
         $stmt->execute($params);
         $total = (int)$stmt->fetch()['total'];

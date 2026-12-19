@@ -4,6 +4,19 @@ namespace app\model;
 class CmsArticle extends BaseModel
 {
     protected $table = 'cms_article';
+    protected $readScope = 'status = 1 AND delete_time IS NULL';
+
+    // Only a published article or a validated legacy redirect may resolve by URL.
+    public function mergedTarget(int $id): ?string
+    {
+        $q = $this->connection->prepare("SELECT link FROM " . $this->table()
+            . " WHERE id = ? AND target = 'merged_article' AND status = 0 AND delete_time IS NULL");
+        $q->execute([$id]);
+        $link = (string)$q->fetchColumn();
+        if (!preg_match('#^/detail/news([1-9][0-9]*)\.html$#D', $link, $m) || (int)$m[1] === $id) return null;
+        $main = $this->find((int)$m[1], 'target');
+        return $main && $main['target'] !== 'merged_article' ? $link : null;
+    }
 
     public function getListByNav(int $navId, int $page = 1, int $pageSize = 12): array
     {
@@ -30,7 +43,7 @@ class CmsArticle extends BaseModel
     public function getPrevNext(int $id, int $navId = 0): array
     {
         $result = ['prev' => null, 'next' => null];
-        $where = 'status = 1';
+        $where = $this->readScope;
         $params = [];
         if ($navId > 0) { $where .= ' AND nav_id = ?'; $params[] = $navId; }
 
@@ -50,7 +63,7 @@ class CmsArticle extends BaseModel
     public function getRelated(int $navId, int $excludeId, int $limit = 8): array
     {
         $sql = 'SELECT id, title, link, target FROM ' . $this->table()
-            . ' WHERE nav_id = ? AND id != ? AND status = 1 ORDER BY id DESC LIMIT ?';
+            . ' WHERE nav_id = ? AND id != ? AND status = 1 AND delete_time IS NULL ORDER BY id DESC LIMIT ?';
         $stmt = $this->connection->prepare($sql);
         $stmt->execute([$navId, $excludeId, $limit]);
         return $stmt->fetchAll();

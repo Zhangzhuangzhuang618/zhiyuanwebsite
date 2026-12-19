@@ -3,6 +3,9 @@ namespace app\controller;
 
 use app\model\Database;
 use app\service\BaiduUrlPush;
+use app\service\Editorial;
+use app\service\Publishing;
+use app\service\EditorImages;
 
 /**
  * 最小内容后台：基于当前 SQLite 表结构管理留言、新闻、案例、站点配置和上传文件。
@@ -19,6 +22,7 @@ class Admin extends BaseController
         $this->pdo = Database::getInstance();
         $this->path = '/' . trim((string)($config['app']['admin_path'] ?? 'webadmini'), '/');
         $this->startSession();
+        header('Cache-Control: private, no-store');
     }
 
     public function login()
@@ -34,7 +38,19 @@ class Admin extends BaseController
             $admin = $this->config['admin'] ?? [];
             $validUser = isset($admin['username']) && hash_equals((string)$admin['username'], $username);
             $validPassword = !empty($admin['password_hash']) && password_verify($password, $admin['password_hash']);
+            $generation=0;
+            if (!$validUser && !empty($this->config['workflow']['team'])) {
+                $q=$this->pdo->prepare("SELECT * FROM zw_editor_users WHERE username=? AND role IN ('editor','publisher')");
+                $q->execute([$username]);
+                if ($user=$q->fetch()) {
+                    $validUser=true;
+                    $validPassword=password_verify($password,$user['password_hash']);
+                    $generation=(int)$user['generation'];
+                }
+            }
             if ($validUser && $validPassword) {
+                $_SESSION['editor_generation']=$generation;
+                $_SESSION['zhiyuan_csrf']=bin2hex(random_bytes(32));
                 session_regenerate_id(true);
                 $_SESSION['zhiyuan_admin'] = true;
                 $_SESSION['zhiyuan_admin_name'] = $username;
@@ -69,6 +85,7 @@ class Admin extends BaseController
     public function dashboard()
     {
         $this->requireLogin();
+        if ($this->role()!=='admin') $this->redirectTo('/workflow');
         $stats = [
             '待处理留言' => (int)$this->pdo->query('SELECT COUNT(*) FROM ' . $this->table('cms_message') . ' WHERE status = 0')->fetchColumn(),
             '新闻资讯' => (int)$this->pdo->query('SELECT COUNT(*) FROM ' . $this->table('cms_article') . ' WHERE status = 1 AND delete_time IS NULL')->fetchColumn(),
@@ -91,7 +108,7 @@ class Admin extends BaseController
 
     public function messages()
     {
-        $this->requireLogin();
+        $this->requireLogin(); $this->onlyAdmin();
         $rows = $this->pdo->query('SELECT id, title, phone, email, content, ip, status, create_time FROM ' . $this->table('cms_message') . ' WHERE delete_time IS NULL ORDER BY id DESC LIMIT 100')->fetchAll();
         $html = '';
         foreach ($rows as $row) {
@@ -107,7 +124,7 @@ class Admin extends BaseController
 
     public function messageStatus()
     {
-        $this->requireLogin(); $this->requirePost(); $this->verifyCsrf();
+        $this->requireLogin(); $this->onlyAdmin(); $this->requirePost(); $this->verifyCsrf();
         $stmt = $this->pdo->prepare('UPDATE ' . $this->table('cms_message') . ' SET status = ?, update_time = ? WHERE id = ?');
         $stmt->execute([(int)($_POST['status'] ?? 0), time(), (int)($_POST['id'] ?? 0)]);
         $this->setFlash('留言状态已更新。'); $this->redirectTo('/messages');
@@ -115,7 +132,7 @@ class Admin extends BaseController
 
     public function messageDelete()
     {
-        $this->requireLogin(); $this->requirePost(); $this->verifyCsrf();
+        $this->requireLogin(); $this->onlyAdmin(); $this->requirePost(); $this->verifyCsrf();
         $stmt = $this->pdo->prepare('UPDATE ' . $this->table('cms_message') . ' SET delete_time = ?, status = 0 WHERE id = ?');
         $stmt->execute([time(), (int)($_POST['id'] ?? 0)]);
         $this->setFlash('留言已删除。'); $this->redirectTo('/messages');
@@ -124,15 +141,15 @@ class Admin extends BaseController
     public function articles() { $this->contentList('article'); }
     public function articleEdit() { $this->contentEdit('article'); }
     public function articleSave() { $this->contentSave('article'); }
-    public function articleDelete() { $this->contentDelete('article'); }
+    public function articleDelete() { $this->contentSave('article','trash'); }
     public function casesManage() { $this->contentList('case'); }
     public function caseEdit() { $this->contentEdit('case'); }
     public function caseSave() { $this->contentSave('case'); }
-    public function caseDelete() { $this->contentDelete('case'); }
+    public function caseDelete() { $this->contentSave('case','trash'); }
 
     public function settings()
     {
-        $this->requireLogin();
+        $this->requireLogin(); $this->onlyAdmin();
         $rows = $this->pdo->query("SELECT name, value, remark FROM " . $this->table('system_config') . " WHERE origin = 'web' ORDER BY sort ASC, id ASC")->fetchAll();
         $fields = '';
         foreach ($rows as $row) {
@@ -144,7 +161,7 @@ class Admin extends BaseController
 
     public function settingsSave()
     {
-        $this->requireLogin(); $this->requirePost(); $this->verifyCsrf();
+        $this->requireLogin(); $this->onlyAdmin(); $this->requirePost(); $this->verifyCsrf();
         $allowed = $this->pdo->query("SELECT name FROM " . $this->table('system_config') . " WHERE origin = 'web'")->fetchAll(\PDO::FETCH_COLUMN);
         $input = $_POST['config'] ?? [];
         $stmt = $this->pdo->prepare('UPDATE ' . $this->table('system_config') . ' SET value = ?, update_time = ? WHERE name = ? AND origin = ?');
@@ -156,7 +173,7 @@ class Admin extends BaseController
 
     public function upload()
     {
-        $this->requireLogin(); $this->requirePost(); $this->verifyCsrf();
+        $this->requireLogin(); $this->onlyAdmin(); $this->requirePost(); $this->verifyCsrf();
         $returnTo = (string)($_POST['return_to'] ?? '/articles');
         $path = $this->storeImageUpload('image', $returnTo);
         if (!$path) $this->fail('请选择一个有效文件。', $returnTo);
@@ -180,12 +197,6 @@ class Admin extends BaseController
     {
         error_log('Admin image upload failed: ' . $message);
         if (!$json) {
-            if (isset($_POST['content']) && in_array($returnTo, ['/casesManage', '/articles'], true)) {
-                $kind = $returnTo === '/casesManage' ? 'case' : 'article';
-                $draft = array_intersect_key($_POST, array_flip(['id', 'title', 'nav_id', 'sketch', 'image', 'content', 'seo_title', 'seo_keyword', 'seo_content', 'sort', 'status']));
-                $_SESSION['admin_content_draft'][$kind] = $draft;
-                $this->fail($message . ' 本次尚未保存，已保留填写内容，请重新选择封面后保存。', '/' . $kind . 'Edit?id=' . (int)($_POST['id'] ?? 0));
-            }
             $this->fail($message, $returnTo);
         }
         http_response_code($status);
@@ -193,105 +204,228 @@ class Admin extends BaseController
         exit;
     }
 
+    private function contentUrl(string $path): string
+    {
+        return !empty($this->config['app']['editor_test'])
+            ? 'http://127.0.0.1:' . (int)$_SERVER['SERVER_PORT'] . $path
+            : $this->siteUrl($path);
+    }
+
+    private function editorial(string $kind): Editorial
+    {
+        if (!$this->pdo->query("SELECT 1 FROM sqlite_master WHERE name='zw_editor_flow'")->fetchColumn()) {
+            http_response_code(503);
+            exit('编辑台尚未初始化。请先备份数据库并执行 scripts/migrate-editor.php。');
+        }
+        return new Editorial($kind,$this->config['database']['database']);
+    }
+
+    private function editorAccess(bool $write): void
+    {
+        header('Cache-Control: private, no-store');
+        if (!$this->isLoggedIn()) $this->json(['error'=>'请在新窗口登录后重试，当前稿件会保留。'],401);
+        if ($write) {
+            if (!$this->isPost()) $this->json(['error'=>'仅支持 POST 请求'],405);
+            if (!hash_equals($_SESSION['zhiyuan_csrf'], (string)($_POST['_csrf'] ?? ''))) {
+                $this->json(['error'=>'登录状态已变化，请重试。'],403);
+            }
+        }
+    }
+
+    public function assets()
+    {
+        $this->editorAccess(true);
+        if ($this->role()==='editor' && in_array($_POST['op']??'', ['approve','archive'],true)) $this->json(['error'=>'需要审核发布权限。'],403);
+        try {
+            $this->json(EditorImages::library($_POST));
+        } catch (\InvalidArgumentException $e) { $this->json(['error'=>$e->getMessage()],422); }
+    }
+
+    public function publicationCheck()
+    {
+        $this->editorAccess(false);
+        try {
+            $kind=$_GET['kind']??'';
+            $doc=$this->editorial($kind)->item((int)($_GET['id']??0));
+            if ($doc['revision']!==(int)($_GET['revision']??-1)) $this->json(['error'=>'版本已变化，请重新检查。'],409);
+            $this->json(\app\service\PublicationReview::review($kind,$doc['id'],$doc['fields']));
+        } catch (\InvalidArgumentException $e) { $this->json(['error'=>$e->getMessage()],422); }
+    }
+
+
+    private function publishing(): Publishing
+    {
+        return new Publishing($this->config,$_SESSION['zhiyuan_admin_name']??'');
+    }
+
+    private function role(): string
+    {
+        return Publishing::role($this->config,$_SESSION['zhiyuan_admin_name']??'',$_SESSION['editor_generation']??0);
+    }
+
+    private function onlyAdmin(): void
+    {
+        if ($this->role()!=='admin') $this->json(['error'=>'仅管理员可操作。'],403);
+    }
+
+    public function workflow()
+    {
+        $this->requireLogin();
+        $workflow=$this->publishing();
+        $role=$this->role();
+        ob_start();
+        include VIEW_PATH.'admin/workflow.php';
+        $this->page('发布协作',ob_get_clean());
+    }
+
+    public function workAction()
+    {
+        $this->editorAccess(true);
+        $w=$this->publishing();
+        $p=$_POST;
+        $op=$p['op']??'';
+        $id=(int)($p['id']??0);
+        $kind=$p['kind']??'article';
+        $rev=(int)($p['revision']??-1);
+        $rows=$p['rows']??[];
+        try {
+            switch ($op) {
+                case 'overview': $out=$w->overview();break;
+                case 'account': $out=$w->account($p);break;
+                case 'batch': $out=$w->batch($kind,$rows,$p['action']??'',$p);break;
+                case 'steps': $out=['items'=>$w->steps($id)];break;
+                case 'undo':
+                    if (empty($p['confirm'])) throw new \InvalidArgumentException('请先确认批次。');
+                    $out=$w->undo($id);break;
+                case 'merge': $out=$w->merge($rows,$id,$p['hash']??'');break;
+                case 'block': $out=$w->block($p);break;
+                case 'tick':
+                    if (empty($this->config['app']['editor_test'])) throw new \InvalidArgumentException('请使用服务器调度。',403);
+                    $out=['published'=>$w->runDue()];break;
+                default: $out=$w->review($kind,$id,$rev,$op,$p);
+            }
+            if (isset($out['published']) || $op==='undo' || (in_array($op,['merge','block']) && !empty($p['hash']))) $this->clearContentCache();
+            foreach ($out['published']??[] as $row) {
+                if ($row['push']) (new BaiduUrlPush($this->config['baidu_push']??[]))->submit($this->siteUrl($this->editorial($row['kind'])->path($row['doc_id'])));
+            }
+            unset($out['published']);
+            $this->json($out);
+        } catch (\Throwable $e) {
+            $reason=$e instanceof \LogicException?$e->getMessage():'执行失败，请核对数据库和记录状态。';
+            $w->log($op,"$kind #$id",$reason);
+            $this->json(['error'=>$reason],$e->getCode()===403?403:422);
+        }
+    }
+
+    public function editorSession()
+    {
+        $this->editorAccess(false);
+        $this->json(['csrf'=>$_SESSION['zhiyuan_csrf']]);
+    }
+
     private function contentList($kind)
     {
         $this->requireLogin();
-        $table = $kind === 'article' ? 'cms_article' : 'cms_cases';
-        $label = $kind === 'article' ? '新闻资讯' : '服务案例';
-        $edit = $kind === 'article' ? '/articleEdit' : '/caseEdit';
-        $delete = $kind === 'article' ? '/articleDelete' : '/caseDelete';
-        $rows = $this->pdo->query('SELECT id, title, nav_id, image, status, sort, create_time, update_time FROM ' . $this->table($table) . ' WHERE delete_time IS NULL ORDER BY id DESC LIMIT 100')->fetchAll();
-        $html = '';
-        foreach ($rows as $row) {
-            $image = $row['image'] ? '<img class="thumb" src="' . $this->e($row['image']) . '" alt="">' : '<span class="muted">无图</span>';
-            $status = (int)$row['status'] === 1 ? '<span class="badge done">已发布</span>' : '<span class="badge pending">未发布</span>';
-            $html .= '<tr><td>#' . (int)$row['id'] . '</td><td>' . $image . '</td><td><strong>' . $this->e($row['title']) . '</strong><br><small>栏目 ' . (int)$row['nav_id'] . ' · 排序 ' . (int)$row['sort'] . '</small></td><td>' . $status . '<br><small>' . $this->e($this->formatTime($row['update_time'] ?: $row['create_time'])) . '</small></td><td><a class="button secondary" href="' . $this->url($edit . '?id=' . (int)$row['id']) . '">编辑</a>' . $this->postButton($delete, '删除', ['id' => $row['id']], 'danger', '确认删除？') . '</td></tr>';
-        }
-        if ($html === '') $html = '<tr><td colspan="5" class="muted">暂无内容。</td></tr>';
-        $body = '<div class="title-row"><h1>' . $label . '</h1><a class="button primary" href="' . $this->url($edit) . '">新增' . $label . '</a></div><section class="panel"><table><thead><tr><th>ID</th><th>封面</th><th>标题</th><th>状态</th><th>操作</th></tr></thead><tbody>' . $html . '</tbody></table></section>';
-        $this->page($label, $body);
+        $editor = $this->editorial($kind);
+        $filter = array_intersect_key($_GET,array_flip(['id','q','stage','nav_id','from','to','page']));
+        $filter = array_filter($filter,'is_string');
+        $results = $editor->listing($filter);
+        $navs = array_column($editor->categories(),'title','id');
+        $label = $kind === 'case' ? '服务案例' : '新闻资讯';
+        $back = $kind === 'case' ? '/casesManage' : '/articles';
+        ob_start();
+        include VIEW_PATH . 'admin/content_list.php';
+        $this->page($label,ob_get_clean());
     }
 
     private function contentEdit($kind)
     {
         $this->requireLogin();
-        $table = $kind === 'article' ? 'cms_article' : 'cms_cases';
-        $label = $kind === 'article' ? '新闻资讯' : '服务案例';
+        $editor = $this->editorial($kind);
         $id = (int)($_GET['id'] ?? 0);
-        $item = $id ? $this->find($table, $id) : [];
-        if ($id && !$item) { $this->setFlash('内容不存在。'); $this->redirectTo($kind === 'article' ? '/articles' : '/casesManage'); }
-        $draft = $_SESSION['admin_content_draft'][$kind] ?? null;
-        if ($draft && (int)($draft['id'] ?? 0) === $id) {
-            $item = array_merge($item ?: [], $draft);
-            unset($_SESSION['admin_content_draft'][$kind]);
+        $back = $kind === 'case' ? '/casesManage' : '/articles';
+        try {
+            $record = $editor->item($id);
+            if (in_array($record['state'],['trash','merged'],true)) throw new \InvalidArgumentException('该记录不能直接编辑。');
+        } catch (\InvalidArgumentException $e) {
+            $this->fail($e->getMessage(),$back);
         }
-        $navs = $this->pdo->query('SELECT id, title FROM ' . $this->table('cms_nav') . ' ORDER BY sort ASC, id ASC')->fetchAll();
-        $options = '<option value="0">未分类</option>';
-        foreach ($navs as $nav) $options .= '<option value="' . (int)$nav['id'] . '"' . ((int)($item['nav_id'] ?? 0) === (int)$nav['id'] ? ' selected' : '') . '>' . $this->e($nav['title']) . '（' . (int)$nav['id'] . '）</option>';
-        $save = $kind === 'article' ? '/articleSave' : '/caseSave';
-        $back = $kind === 'article' ? '/articles' : '/casesManage';
-        $image = (string)($item['image'] ?? '');
+        $label = $kind === 'case' ? '服务案例' : '新闻资讯';
+        $item = $record['fields'];
+        $navs = $editor->categories();
+        $record['url'] = $id ? $this->contentUrl($editor->path($id)) : '';
+        $uploadUrl = $this->url('/caseImageUpload');
+        $query = http_build_query(array_intersect_key($_GET,array_flip(['q','stage','nav_id','from','to','page'])));
+        if (!empty($_GET['filter_id'])) $query .= '&id=' . (int)$_GET['filter_id'];
+        $backUrl = $this->url($back) . ($query ? '?' . ltrim($query,'&') : '');
         ob_start();
-        if ($kind === 'case') {
-            $uploadUrl = $this->url('/caseImageUpload');
-            include VIEW_PATH . 'admin/case_editor.php';
-        } else {
-            echo '<label>正文（可填写 HTML）<textarea name="content" rows="16">' . $this->e($item['content'] ?? '') . '</textarea></label>';
-        }
-        $contentEditor = ob_get_clean();
-        $body = '<div class="title-row"><h1>' . ($id ? '编辑' : '新增') . $label . '</h1><a class="button secondary" href="' . $this->url($back) . '">返回列表</a></div>'
-            . '<form method="post" enctype="multipart/form-data" action="' . $this->url($save) . '" class="panel edit-form">' . $this->csrfInput() . '<input type="hidden" name="id" value="' . $id . '">'
-            . '<label>标题<input name="title" required value="' . $this->e($item['title'] ?? '') . '"></label><label>所属栏目<select name="nav_id">' . $options . '</select></label><label>摘要<textarea name="sketch" rows="3">' . $this->e($item['sketch'] ?? '') . '</textarea></label><label>封面图片地址<input name="image" value="' . $this->e($image) . '" placeholder="/upload/日期/文件名.jpg"></label><label>上传封面图片<input type="file" name="cover_image" accept="image/jpeg,image/png,image/gif,image/webp"><small>选择图片后保存，系统会自动上传并关联到当前' . $label . '；留空则保留上方图片地址。</small></label>'
-            . ($image ? '<p><img class="preview" src="' . $this->e($image) . '" alt="当前封面"></p>' : '')
-            . $contentEditor . '<div class="two-cols"><label>SEO 标题<input name="seo_title" value="' . $this->e($item['seo_title'] ?? '') . '"></label><label>SEO 关键词<input name="seo_keyword" value="' . $this->e($item['seo_keyword'] ?? '') . '"></label></div><label>SEO 描述<textarea name="seo_content" rows="3">' . $this->e($item['seo_content'] ?? '') . '</textarea></label><div class="two-cols"><label>排序<input type="number" name="sort" value="' . (int)($item['sort'] ?? 0) . '"></label><label>发布状态<select name="status"><option value="1"' . ((int)($item['status'] ?? 1) === 1 ? ' selected' : '') . '>发布</option><option value="0"' . ((int)($item['status'] ?? 1) === 0 ? ' selected' : '') . '>草稿</option></select></label></div><div class="form-actions"><button class="primary">保存' . $label . '</button></div></form>';
-        $this->page($label . '编辑', $body);
+        include VIEW_PATH . 'admin/content_edit.php';
+        $this->page('编辑'.$label,ob_get_clean());
     }
 
-    private function contentSave($kind)
+    public function contentPreview()
     {
-        $this->requireLogin(); $this->requirePost(); $this->verifyCsrf();
-        $table = $kind === 'article' ? 'cms_article' : 'cms_cases';
-        $back = $kind === 'article' ? '/articles' : '/casesManage';
-        $title = trim((string)($_POST['title'] ?? ''));
-        if ($title === '') $this->fail('标题不能为空。', $back);
-        $id = (int)($_POST['id'] ?? 0); $now = time();
-        $existing = $id ? $this->find($table, $id) : null;
-        $isNew = !$id;
-        $wasPublished = (int)($existing['status'] ?? 0) === 1;
-        $uploadedImage = $this->storeImageUpload('cover_image', $back);
-        $data = [
-            'title' => $title, 'nav_id' => (int)($_POST['nav_id'] ?? 0), 'sketch' => trim((string)($_POST['sketch'] ?? '')),
-            'image' => $uploadedImage ?: trim((string)($_POST['image'] ?? '')), 'content' => (string)($_POST['content'] ?? ''),
-            'seo_title' => trim((string)($_POST['seo_title'] ?? '')), 'seo_keyword' => trim((string)($_POST['seo_keyword'] ?? '')),
-            'seo_content' => trim((string)($_POST['seo_content'] ?? '')), 'sort' => (int)($_POST['sort'] ?? 0),
-            'status' => (int)($_POST['status'] ?? 1), 'state' => 1, 'states' => 1, 'update_time' => $now,
-        ];
-        if ($id) {
-            $this->update($table, $id, $data);
-        } else {
-            // 旧库的 id 不是自增主键，新增内容必须显式分配 ID，否则前台无法生成详情链接。
-            $data['id'] = (int)$this->pdo->query('SELECT COALESCE(MAX(id), 0) + 1 FROM ' . $this->table($table))->fetchColumn();
-            $data['create_time'] = $now; $data['delete_time'] = null; $data['browse'] = 0; $data['lang'] = 'zh-cn';
-            $this->insert($table, $data);
-            $id = (int)$data['id'];
+        $this->editorAccess(false);
+        header('X-Robots-Tag: noindex, nofollow');
+        header('Referrer-Policy: no-referrer');
+        header("Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'");
+        $kind = $_GET['kind'] ?? '';
+        $id = (int)($_GET['id'] ?? 0);
+        try {
+            $editor = $this->editorial($kind);
+            $detail = $editor->preview($id,(int)($_GET['revision'] ?? -1));
+        } catch (\LogicException $e) {
+            http_response_code($e->getCode() === 409 ? 409 : 422);
+            echo $this->e($e->getMessage());
+            return;
         }
-        $this->clearContentCache();
-        $message = '内容已保存。';
-        if ((int)$data['status'] === 1 && ($isNew || !$wasPublished)) {
-            $path = $kind === 'article' ? '/detail/news' . $id . '.html' : '/detail_cases' . $id . '.html';
-            $result = (new BaiduUrlPush($this->config['baidu_push'] ?? []))->submit($this->siteUrl($path));
-            if ($result['attempted']) $message .= $result['success'] ? ' 百度推送成功。' : ' 百度推送未成功，内容已正常保存。';
-        }
-        $this->setFlash($message); $this->redirectTo($back);
+        session_write_close();
+        $_SERVER['REQUEST_URI'] = $editor->path($id);
+        ob_start();
+        if ($kind === 'case') (new Cases($this->config))->renderCase($detail);
+        else (new News($this->config))->renderArticle($detail);
+        $html = ob_get_clean();
+        echo str_replace('</head>','<style>.wow{visibility:visible!important;opacity:1!important}a{pointer-events:none}</style></head>',$html);
     }
 
-    private function contentDelete($kind)
+    public function contentHistory()
     {
-        $this->requireLogin(); $this->requirePost(); $this->verifyCsrf();
-        $table = $kind === 'article' ? 'cms_article' : 'cms_cases';
-        $back = $kind === 'article' ? '/articles' : '/casesManage';
-        $this->update($table, (int)($_POST['id'] ?? 0), ['status' => 0, 'delete_time' => time(), 'update_time' => time()]);
-        $this->clearContentCache(); $this->setFlash('内容已删除。'); $this->redirectTo($back);
+        $this->editorAccess(false);
+        $id = (int)($_GET['id'] ?? 0);
+        try {
+            $editor = $this->editorial($_GET['kind'] ?? '');
+            $this->json(['record'=>$editor->item($id),'history'=>$editor->history($id,(int)($_GET['version'] ?? 0))]);
+        } catch (\InvalidArgumentException $e) { $this->json(['error'=>$e->getMessage()],422); }
+    }
+
+    private function contentSave($kind, $forced = null)
+    {
+        $this->editorAccess(true);
+        $editor = $this->editorial($kind);
+        $action = $forced ?? ($_POST['action'] ?? '');
+        $id = (int)($_POST['id'] ?? 0);
+        try {
+            $record = $this->publishing()->change($kind,$id,(int)($_POST['revision'] ?? -1),$action,$_POST);
+        } catch (\DomainException $e) {
+            $this->json(['error'=>$e->getMessage(),'current'=>$editor->item($id)],409);
+        } catch (\InvalidArgumentException $e) {
+            $this->publishing()->log($action,"$kind #$id",$e->getMessage());
+            $this->json(['error'=>$e->getMessage()],$e->getCode()===403?403:422);
+        } catch (\Throwable $e) {
+            error_log('Content update failed: '.$kind.' #'.$id.' '.get_class($e));
+            $this->json(['error'=>'写入失败，原稿未覆盖。请保留此页面并重试。'],500);
+        }
+        $record['url'] = $this->contentUrl($editor->path($record['id']));
+        if ($record['invalidate']) $this->clearContentCache();
+        if ($record['push']) {
+            $push = (new BaiduUrlPush($this->config['baidu_push'] ?? []))->submit($record['url']);
+            if ($push['attempted']) $record['notice'] = $push['success'] ? '百度推送成功。' : '百度推送未成功，内容已正常发布。';
+        }
+        if ($action === 'publish') {
+            $label = $kind === 'case' ? '服务案例' : '新闻资讯';
+            $this->setFlash($label . ' #' . $record['id'] . ' 发布成功。' . ($record['notice'] ?? ''));
+        }
+        $this->json($record);
     }
 
     private function page($title, $body, $withNav = true)
@@ -300,6 +434,13 @@ class Admin extends BaseController
         $nav = '';
         if ($withNav) {
             $nav = '<aside><a class="brand" href="' . $this->url('/dashboard') . '">志远搬家后台</a><a href="' . $this->url('/dashboard') . '">工作台</a><a href="' . $this->url('/messages') . '">留言线索</a><a href="' . $this->url('/articles') . '">新闻资讯</a><a href="' . $this->url('/casesManage') . '">服务案例</a><a href="' . $this->url('/settings') . '">站点配置</a><form method="post" action="' . $this->url('/logout') . '">' . $this->csrfInput() . '<button class="logout">退出登录</button></form></aside>';
+        }
+        if (!empty($this->config['app']['editor_test']) && $withNav) {
+            $body = '<div class="notice success">本机试用环境，操作仅写入测试库，不会发布到官网。</div>' . $body;
+        }
+        if ($withNav) {
+            $nav=str_replace('<form method="post"', '<a href="'.$this->url('/workflow').'">发布协作</a><form method="post"',$nav);
+            if ($this->role()!=='admin') $nav=preg_replace('~<a href="[^"]+">(?:站点配置|留言线索)</a>~','',$nav);
         }
         $notice = $flash ? '<div class="notice success">' . $this->e($flash) . '</div>' : '';
         echo '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' . $this->e($title) . ' - 志远搬家后台</title><style>' . $this->styles() . '</style></head><body class="' . ($withNav ? '' : 'login') . '">' . $nav . '<main>' . $notice . $body . '</main></body></html>';
@@ -327,6 +468,12 @@ class Admin extends BaseController
         $mime = finfo_file($finfo, $file['tmp_name']); finfo_close($finfo);
         $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/gif' => 'gif', 'image/webp' => 'webp'];
         if (!isset($extensions[$mime])) $this->uploadFailure('仅支持 JPG、PNG、GIF、WEBP 图片。', $returnTo, $json);
+        if (!@getimagesize($file['tmp_name'])) $this->uploadFailure('图片文件损坏。', $returnTo, $json);
+        if ($json) {
+            try {
+                return (new EditorImages($this->config['database']['database']))->store($file['tmp_name'],$file['name']);
+            } catch (\RuntimeException $e) { $this->uploadFailure($e->getMessage(),'',true,500); }
+        }
         $day = date('Ymd'); $directory = rtrim(UPLOAD_PATH, '/\\') . DIRECTORY_SEPARATOR . $day;
         if (!is_dir($directory) && !mkdir($directory, 0755, true)) $this->uploadFailure('上传目录无法创建。', $returnTo, $json);
         $name = bin2hex(random_bytes(16)) . '.' . $extensions[$mime];
@@ -337,12 +484,12 @@ class Admin extends BaseController
     private function startSession()
     {
         if (session_status() !== PHP_SESSION_ACTIVE) {
-            session_name('zhiyuan_admin_session');
+            session_name(!empty($this->config['app']['editor_test']) ? 'zy_editor_test' : 'zhiyuan_admin_session');
             session_start();
         }
         if (empty($_SESSION['zhiyuan_csrf'])) $_SESSION['zhiyuan_csrf'] = bin2hex(random_bytes(32));
     }
-    private function isLoggedIn() { return !empty($_SESSION['zhiyuan_admin']); }
+    private function isLoggedIn() { return !empty($_SESSION['zhiyuan_admin']) && $this->role()!==''; }
     private function requireLogin() { if (!$this->isLoggedIn()) { $this->setFlash('请先登录后台。'); $this->redirectTo('/login'); } }
     private function requirePost() { if (!$this->isPost()) { http_response_code(405); exit('仅支持 POST 请求'); } }
     private function isPost() { return ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'; }
@@ -354,9 +501,6 @@ class Admin extends BaseController
     private function flash() { $message = $_SESSION['zhiyuan_admin_flash'] ?? ''; unset($_SESSION['zhiyuan_admin_flash']); return $message; }
     private function e($value) { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
     private function table($name) { return Database::table($name); }
-    private function find($table, $id) { $stmt = $this->pdo->prepare('SELECT * FROM ' . $this->table($table) . ' WHERE id = ? AND delete_time IS NULL'); $stmt->execute([$id]); return $stmt->fetch(); }
-    private function update($table, $id, array $data) { $sets = []; foreach ($data as $field => $value) $sets[] = '`' . $field . '` = :' . $field; $data['id'] = $id; $stmt = $this->pdo->prepare('UPDATE ' . $this->table($table) . ' SET ' . implode(', ', $sets) . ' WHERE id = :id'); $stmt->execute($data); }
-    private function insert($table, array $data) { $fields = array_keys($data); $sql = 'INSERT INTO ' . $this->table($table) . ' (`' . implode('`,`', $fields) . '`) VALUES (:' . implode(',:', $fields) . ')'; $this->pdo->prepare($sql)->execute($data); }
     private function formatTime($value) { if (!$value) return '-'; return is_numeric($value) ? date('Y-m-d H:i', (int)$value) : (string)$value; }
     private function clearConfigCache() { $file = RUNTIME_PATH . 'cache/config_' . __LANG__ . '.php'; if (is_file($file)) unlink($file); }
     private function clearContentCache() { foreach (glob(RUNTIME_PATH . 'cache/*.php') ?: [] as $file) { if (strpos(basename($file), 'config_') !== 0) @unlink($file); } }

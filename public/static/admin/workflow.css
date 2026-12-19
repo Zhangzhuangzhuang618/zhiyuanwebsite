@@ -1,0 +1,14 @@
+.workflow-tools{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0;align-items:center}
+.workflow-tools select,#flow-dialog :is(input:not([type=checkbox]),textarea,select){border:1px solid #cbd6df;background:white;border-radius:6px;padding:9px;font:inherit}
+.docs article .choice{width:18px;height:18px;flex:none}
+#flow article,#flow-dialog article{padding:15px 0;border-bottom:1px solid #e1e6ed;overflow-wrap:anywhere}
+#flow a,#flow-dialog a{color:#14567b}
+#flow-dialog{color:#263238;border:none;border-radius:12px;width:min(720px,95vw);padding:0;max-height:90vh}
+#flow-dialog::backdrop{background:#13283d99}
+#flow-dialog header,#flow-dialog footer{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 20px;background:#f5f7fa;flex-wrap:wrap}
+#flow-dialog .flow-body{padding:15px 22px;max-height:60vh;overflow:auto;overflow-wrap:anywhere;white-space:pre-line}
+#flow-dialog label{display:block;margin:8px 0}
+#flow-dialog :is(input:not([type=checkbox]),textarea,select){display:block;width:100%;margin-top:5px}
+#flow-dialog textarea{min-height:95px}
+#flow-dialog img{display:block;max-height:120px}
+#flow-dialog button:disabled{opacity:.5}

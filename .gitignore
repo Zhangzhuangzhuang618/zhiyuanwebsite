@@ -1,6 +1,8 @@
 # 实际运行配置与业务数据库不提交；部署时从受控备份同步。
 /app/config/site.php
 /data/demo.sqlite
+/data/editor-media/
+/data/editor-backup.*/
 
 # 运行时缓存与日志
 /runtime/*

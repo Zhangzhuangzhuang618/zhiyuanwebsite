@@ -4,6 +4,7 @@ namespace app\model;
 class CmsCases extends BaseModel
 {
     protected $table = 'cms_cases';
+    protected $readScope = 'status = 1 AND delete_time IS NULL';
 
     public function getListByNav(int $navId, int $page = 1, int $pageSize = 12): array
     {
@@ -39,7 +40,7 @@ class CmsCases extends BaseModel
         $result = ['prev' => null, 'next' => null];
         foreach (['prev' => ['<', 'DESC'], 'next' => ['>', 'ASC']] as $key => [$operator, $order]) {
             $sql = 'SELECT id, title, link, target FROM ' . $this->table()
-                . " WHERE nav_id = ? AND status = 1 AND id {$operator} ? ORDER BY id {$order} LIMIT 1";
+                . " WHERE nav_id = ? AND status = 1 AND delete_time IS NULL AND id {$operator} ? ORDER BY id {$order} LIMIT 1";
             $stmt = $this->connection->prepare($sql);
             $stmt->execute([$navId, $id]);
             $result[$key] = $stmt->fetch();
@@ -51,7 +52,7 @@ class CmsCases extends BaseModel
     public function getRelated(int $navId, int $excludeId, int $limit = 8): array
     {
         $sql = 'SELECT id, title, link, target FROM ' . $this->table()
-            . ' WHERE nav_id = ? AND id != ? AND status = 1 ORDER BY sort ASC, id ASC LIMIT ?';
+            . ' WHERE nav_id = ? AND id != ? AND status = 1 AND delete_time IS NULL ORDER BY sort ASC, id ASC LIMIT ?';
         $stmt = $this->connection->prepare($sql);
         $stmt->execute([$navId, $excludeId, $limit]);
         return array_map([\app\service\CasePresentation::class, 'prepare'], $stmt->fetchAll());

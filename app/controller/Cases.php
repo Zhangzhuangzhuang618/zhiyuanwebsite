@@ -53,26 +53,40 @@ class Cases extends BaseController
         $detail = $casesModel->find($id);
 
         if (!$detail) {
-            $this->redirect('/cases');
+            http_response_code(404);
+            $this->render('error/404', ['page_title' => '404']);
             return;
         }
 
+        $this->renderCase($detail);
+    }
+
+    public function renderCase(array $detail)
+    {
+        $casesModel = new CmsCases();
+        $id = (int)$detail['id'];
         $detail = CasePresentation::prepare($detail);
         $navModel = new CmsNav();
         $breadcrumb = $navModel->getBreadcrumb($detail['nav_id'] ?? 0);
         $currentNav = $navModel->find($detail['nav_id'] ?? 0) ?: [];
-        $classify = $navModel->select(['pid' => ($currentNav['pid'] ?: $currentNav['id'] ?? 0), 'status' => 1], '*', 'sort ASC');
+        $classify = $navModel->select(['pid' => ($currentNav['pid'] ?? 0) ?: ($currentNav['id'] ?? 0), 'status' => 1], '*', 'sort ASC');
         $prevNext = $casesModel->getPrevNext($id, $detail['nav_id'] ?? 0);
 
         $caseUrl = $this->siteUrl('/detail_cases' . $id . '.html');
+        if (empty($detail['editor_seo'])) {
+            $detail['seo_title'] = $detail['seo_content'] = '';
+        }
+        $title = trim($detail['seo_title'] ?? '') ?: $detail['headline'];
+        $description = trim($detail['seo_content'] ?? '') ?: $detail['summary'];
+        $image = ($detail['share_image'] ?? '') ?: ($detail['image'] ?? '');
         $article = [
             '@context' => 'https://schema.org',
             '@type' => 'Article',
             '@id' => $caseUrl . '#article',
             'url' => $caseUrl,
             'mainEntityOfPage' => $caseUrl,
-            'headline' => $detail['headline'],
-            'description' => $detail['summary'],
+            'headline' => $title,
+            'description' => $description,
             'inLanguage' => 'zh-CN',
             'author' => ['@id' => $this->siteUrl('/') . '#organization'],
             'publisher' => ['@id' => $this->siteUrl('/') . '#organization'],
@@ -80,8 +94,8 @@ class Cases extends BaseController
         ];
         if (!empty($detail['create_time'])) $article['datePublished'] = date(DATE_ATOM, (int) $detail['create_time']);
         if ($detail['display_time']) $article['dateModified'] = date(DATE_ATOM, $detail['display_time']);
-        if (!empty($detail['image'])) {
-            $article['image'] = $this->absoluteUrl($detail['image']);
+        if ($image !== '') {
+            $article['image'] = $this->absoluteUrl($image);
         }
         if ($article['articleBody'] === '') {
             unset($article['articleBody']);
@@ -101,10 +115,10 @@ class Cases extends BaseController
             'banner'     => ($currentNav['image'] ?? '') ?: '/upload/20240510/bacfd59f43877ced86eca6d241385b84.jpg',
             'p_active'   => 5,
             'canonical_url' => $this->siteUrl('/detail_cases' . $id . '.html'),
-            'page_title'      => $detail['headline'],
+            'page_title'      => $title,
             'page_keywords'   => $detail['seo_keyword'] ?? '',
-            'page_description'=> $detail['summary'],
-            'page_image'      => $detail['image'] ?? '',
+            'page_description'=> $description,
+            'page_image'      => $image,
         ]));
     }
 }

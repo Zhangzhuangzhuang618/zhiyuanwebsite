@@ -1,9 +1,5 @@
 <?php
-// Decode legacy fully entity-encoded bodies without double-decoding modern HTML.
-$caseContent = (string)($detail['content'] ?? '');
-if (strpos($caseContent, '<') === false) {
-    $caseContent = html_entity_decode($caseContent, ENT_QUOTES, 'UTF-8');
-}
+$caseContent = \app\service\EditorContent::display($detail['content'] ?? '');
 ?>
 <?php include VIEW_PATH . 'layout/header.php'; ?>
 <link rel="stylesheet" href="<?= htmlspecialchars($assetUrl('/static/home/css/news.css'), ENT_QUOTES, 'UTF-8') ?>">

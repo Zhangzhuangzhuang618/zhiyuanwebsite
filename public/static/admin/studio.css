@@ -1,0 +1,90 @@
+body:has(.studio) main,body:has(.docs) main{padding:22px 26px;max-width:1760px}
+main a{color:#215378;text-underline-offset:3px}
+.studio [hidden],dialog [hidden]{display:none!important}
+.studio-head,.workspace,.options-row,.row-actions,.filters,.docs article,dialog header,dialog footer{display:flex;align-items:center;gap:10px}
+.studio-head{position:sticky;top:0;background:#f5f7fa;z-index:4;justify-content:space-between;flex-wrap:wrap;padding:8px 0 14px}
+.doc-info{font-size:13px;color:#50667b;margin-top:6px}
+#saved{color:#136456}
+#update-note{padding:12px 16px;margin-bottom:12px;border-radius:6px}
+.workspace{align-items:flex-start;gap:16px}
+.paper{flex:1;min-width:0;padding:20px}
+.options{width:290px;flex:none}
+.studio input[name=title]{font-size:23px;font-weight:600;border:0;border-bottom:1px solid #e4e8ed;padding:10px 2px 16px;margin:0 0 10px}
+.studio h2{margin-bottom:14px}
+.options-row{align-items:start}
+.options-row label{flex:1;min-width:0}
+.options-row label+label{max-width:65px}
+.options summary{font-weight:bold;padding:13px 0;cursor:pointer}
+.options details{border-top:1px solid #e4e8ed;padding-bottom:10px}
+.options input[type=file]{font-size:12px;margin-bottom:6px}
+#cover{max-height:130px;max-width:100%}
+.studio button,dialog button,.docs button,.docs a{font-size:13px}
+.studio button:disabled,dialog button:disabled{opacity:.48;cursor:default}
+.studio #history>div{padding:10px 0;border-top:1px solid #e8edf2}
+#history small{display:block}
+.studio .case-editor{margin:0;display:flex;flex-direction:column}
+.studio .case-editor>strong{display:none}
+.studio .case-editor>.muted{font-size:12px}
+.studio .case-toolbar{order:-1;border:1px solid #dbe4eb;border-radius:6px;gap:2px;padding:6px;background:#f4f7fa}
+.studio .case-toolbar button{padding:6px 8px;margin:0;border:1px solid transparent;background:transparent}
+.studio .case-toolbar button:hover{background:white;border-color:#cfd8df}
+.studio .case-toolbar button[aria-pressed=true]{background:#224668;color:white}
+.studio .case-canvas{height:56vh;min-height:390px}
+.selected-image,.case-image-panel{order:-1;padding:12px;background:#f6f8fa}
+.studio .case-editor-status{order:-1;margin:6px 0;font-size:13px}
+.studio .case-editor-status:empty{display:none}
+.studio .case-editor.fullscreen{position:fixed;inset:0;z-index:8;background:white;padding:16px;overflow:auto}
+.studio .fullscreen .case-canvas,.studio .fullscreen textarea{flex:1}
+dialog{border:1px solid #dbe4eb;border-radius:12px;max-width:94vw;width:780px;padding:0;color:#263238}
+dialog::backdrop{background:#0f1c2bb3}
+dialog header,dialog footer{padding:14px 22px;background:#f6f8fa;justify-content:space-between;flex-wrap:wrap}
+dialog footer:empty{display:none}
+dialog #modal-body{overflow:auto;padding:16px 22px;max-height:65vh;overflow-wrap:anywhere}
+dialog img{max-width:168px;max-height:128px}
+dialog textarea{width:100%}
+dialog.wide{width:1510px}
+dialog.wide #modal-body{padding:0}
+.preview-area{height:65vh;width:100%;overflow:hidden;background:#e5ebef;text-align:center}
+.preview-area iframe{background:white;border:0;transform-origin:top left;display:block;margin:auto}
+.compare del,.compare ins{display:block;margin:5px 0;padding:9px 12px;text-decoration:none;white-space:pre-wrap}
+.compare del{background:#fff0ef;color:#95342d}
+.compare ins{background:#eff9f3;color:#206447}
+.compare{margin:12px 0}
+.list-preview{padding:22px;min-height:160px;max-width:760px;margin:auto}
+.list-preview img{float:left;margin-right:20px}
+.filters,.row-actions{flex-wrap:wrap}
+.filters{margin-bottom:12px;padding:12px}
+.filters input,.filters select{border:1px solid #cdd9e1;padding:7px;border-radius:4px;color:inherit}
+.filters [name=id]{width:75px}
+.docs article{justify-content:space-between;padding:15px 0;border-bottom:1px solid #e7eaee}
+.docs article>div:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.docs h2{font-size:15px;margin-top:4px}
+.docs .badge{flex:none}
+.docs nav{padding-top:14px}
+.row-actions{gap:0}
+.row-actions button,.row-actions a{padding:6px 9px}
+@media(max-width:1140px){.workspace{flex-direction:column}.paper,.options{width:100%}.docs article{align-items:flex-start;flex-direction:column}}
+@media(max-width:800px){body:has(.studio) main,body:has(.docs) main{padding:10px}.studio-head{position:static}.paper,.options{padding:14px}.studio input[name=title]{font-size:19px}.studio-head button{padding:6px 8px}aside:has(~main .studio){display:none}.studio .case-toolbar button{font-size:12px}.studio .case-canvas{min-height:340px}}
+.extras,.studio-tabs,.asset-filters,.asset-review{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.extras{order:-2;margin-bottom:9px}
+.asset-filters label{flex:1;min-width:120px}
+#modal-body label{display:block;font-weight:600;margin:8px 0}
+#modal-body input:not([type=checkbox]),#modal-body textarea,#modal-body select,dialog footer select{padding:8px;border:1px solid #ccd7df;border-radius:5px;font:inherit;width:100%;display:block}
+#modal-body textarea{resize:vertical}
+#modal-body select,dialog footer select{width:auto}
+#modal-body .review p{line-height:1.8}
+.tool-grid,.assets-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px}
+.assets-grid{grid-template-columns:repeat(auto-fill,minmax(182px,1fr));margin-top:14px}
+.asset{border:1px solid #dce4ec;border-radius:8px;padding:8px;overflow-wrap:anywhere}
+.asset img{display:block;max-width:100%;width:100%;height:130px;object-fit:contain;background:#f2f6f9;cursor:pointer}
+.asset small{display:block}
+.asset button{padding:6px}
+.asset-review{margin:8px 0;padding:6px;background:#f5f8fa}
+.asset-review img{width:80px;height:64px;object-fit:contain;cursor:zoom-in}
+.asset-review img.zoom{width:100%;height:auto;max-width:100%;max-height:54vh;cursor:zoom-out}
+#modal-body canvas{max-width:100%;max-height:44vh;display:block;margin:15px auto;cursor:crosshair;touch-action:none}
+#search-sample{background:#edf3fa;padding:12px;overflow-wrap:anywhere;margin:8px 0}
+#search-sample b{color:#1f5898}
+#search-sample img{max-width:100%;max-height:96px}
+.generated{padding:12px;line-height:1.8}
+@media(max-width:650px){.tool-grid{grid-template-columns:1fr}dialog footer{max-height:24vh;overflow:auto}dialog #modal-body{max-height:55vh}}

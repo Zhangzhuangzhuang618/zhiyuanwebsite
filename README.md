@@ -6,8 +6,8 @@
 
 ## 技术栈
 
-- **语言**：PHP 7.3+
-- **数据库**：MySQL 5.7
+- **语言**：PHP（新版后台在 PHP 8.1 上验证）
+- **数据库**：SQLite（支持 JSON 函数）
 - **前端**：jQuery + Swiper + LayUI + 原生 CSS
 - **架构**：MVC（自主框架，轻量级）
 
@@ -59,8 +59,8 @@ zhiyuan_guanwang/
 
 ### 1. 环境要求
 
-- PHP >= 7.3（需要PDO、JSON、MBString扩展）
-- MySQL >= 5.7
+- PHP（需要 PDO SQLite、JSON、mbstring、DOM、fileinfo、GD/WebP）
+- SQLite（支持 JSON 函数）
 - Apache/Nginx
 - Composer
 
@@ -73,22 +73,11 @@ composer install
 
 ### 3. 配置数据库
 
-编辑 `app/config/site.php`，修改数据库连接信息：
+已有站点保留 `app/config/site.php`。新环境参照 `app/config/site.example.php` 设置志远 SQLite 路径和管理员账号。
 
-```php
-'database' => [
-    'hostname' => '127.0.0.1',
-    'database' => 'zhiyuan_com',
-    'username' => 'your_username',
-    'password' => 'your_password',
-    'hostport' => '3306',
-    'prefix'   => 'zw_',
-],
-```
+### 4. 升级发布后台
 
-### 4. 导入数据库
-
-使用 `zhiyuan_com.sql` 导入原有数据库结构和数据。
+备份后对志远现有数据库执行 `php scripts/migrate-editor.php /绝对路径/志远.sqlite`。详见[后台升级、协作配置和测试](docs/CASE_EDITOR.md)。
 
 ### 5. 配置Web服务器
 
@@ -100,10 +89,7 @@ Web根目录指向 `public/`
 
 ### 6. 权限设置
 
-```bash
-chmod -R 777 runtime/
-chmod -R 777 public/upload/
-```
+为 PHP 运行账号设置运行目录、上传目录、数据库及其所在目录和私有图片目录的读写权限。数据库和私有图片放在 Web 根目录之外。
 
 ## URL 结构
 
@@ -118,7 +104,7 @@ chmod -R 777 public/upload/
 | 相册展示 | `/photo/:id.html` |
 | 产品详情 | `/detail/products:数字.html` |
 | 新闻详情 | `/detail/news:数字.html` |
-| 案例详情 | `/detail/case:数字.html` |
+| 案例详情 | `/detail_cases:数字.html` |
 | 搜索 | `/search.html?keyword=xxx` |
 | 验证码 | `/verify.html` |
 
@@ -160,9 +146,9 @@ chmod -R 777 public/upload/
 | 代码可读性 | ✗ 17个核心文件加密 | ✓ 全部可读 |
 | 维护性 | ✗ 无法修改业务逻辑 | ✓ 标准MVC结构 |
 | 安全性 | ✗ 加密代码不可审计 | ✓ 所有代码透明 |
-| 数据库兼容 | N/A | ✓ 完全兼容原有表结构 |
+| 数据库兼容 | N/A | 升级时执行 SQLite 增量迁移 |
 | URL兼容 | N/A | ✓ 保持原有URL格式 |
-| 后端管理 | EasyAdmin | 可对接原始admin模块 |
+| 后端管理 | EasyAdmin | 志远发布后台、留言线索和站点配置 |
 
 ## License
 

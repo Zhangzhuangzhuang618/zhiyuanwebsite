@@ -11,7 +11,7 @@ class CasePresentation
         $text = preg_replace('~<(script|style)\b[^>]*>.*?</\1>~is', '', $html);
         $text = preg_replace('~<br\s*/?>|</(?:p|div|h[1-6]|li|tr)>~i', "\n", $text);
         $text = trim(preg_replace('/[\h\x{00a0}]+/u', ' ', strip_tags($text)));
-        $lines = preg_split('/\R/u', $text);
+        $lines = strpos($html, 'class="case-outline ') !== false ? [] : preg_split('/\R/u', $text);
         $fields = [];
         foreach (['服务地点', '服务类型', '服务时间', '项目难点', '志远搬家解决方案'] as $label) {
             $collect = false;

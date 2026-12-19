@@ -2,39 +2,39 @@
 // Isolated browser-test server. Never loads production config or business data.
 $directory = getenv('CASE_EDITOR_TEST_DIR');
 if (!$directory || !is_dir($directory)) { http_response_code(500); exit('Missing test directory'); }
+if (PHP_SAPI !== 'cli-server' || ($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1') {
+    http_response_code(403); exit;
+}
+session_save_path($directory);
 $root = dirname(__DIR__);
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
-if (strpos($path, '/static/') === 0) return false;
-if (preg_match('#^/upload/[0-9]{8}/[a-f0-9]{32}\.(jpg|png|gif|webp)$#', $path)) {
-    $file = $directory . $path;
-    if (!is_file($file)) { http_response_code(404); exit; }
-    header('Content-Type: ' . mime_content_type($file)); readfile($file); exit;
+if (preg_match('~^/(static|upload)/[a-zA-Z0-9_./-]+\\.(?:css|js|woff2?|ttf|svg|jpeg|jpg|webp|png|gif|ico)$~iD', $path)
+    && strpos($path, '..') === false) {
+    if (is_file($root . '/public' . $path)) return false;
+    http_response_code(404); exit;
 }
 require $root . '/vendor/autoload.php';
-define('VIEW_PATH', $path === '/test-detail' ? $directory . '/views/' : $root . '/app/view/');
-define('UPLOAD_PATH', $directory . '/upload/');
+define('VIEW_PATH',$root . '/app/view/');
+define('PUBLIC_PATH',$root . '/public/');
+define('ROOT_PATH',$root . '/');
+define('__CITY__','');
+date_default_timezone_set('Asia/Shanghai');
+define('UPLOAD_PATH',$directory.'/upload/');
 define('RUNTIME_PATH', $directory . '/');
 define('__LANG__', 'zh-cn');
-$config = ['app' => ['admin_path' => 'test-admin'], 'database' => ['type' => 'sqlite', 'database' => $directory . '/test.sqlite', 'prefix' => 'zw_'], 'admin' => ['username' => 'test', 'password_hash' => password_hash('test-password', PASSWORD_DEFAULT)], 'upload' => ['max_size' => 1048576]];
+$config = ['app' => ['admin_path' => 'test-admin','editor_test'=>true], 'database' => ['type' => 'sqlite', 'database' => $directory . '/test.sqlite', 'prefix' => 'zw_'], 'admin' => ['username' => 'test', 'password_hash' => password_hash('test-password', PASSWORD_BCRYPT, ['cost'=>4])], 'upload' => ['max_size' => 1048576]];
+$config['workflow']=array_fill_keys(['team','blocks','batch','merge','schedule'],true);
+if (!file_exists($directory . '/test.sqlite')) {
+    $db = new PDO('sqlite:'.$directory.'/test.sqlite');
+    require __DIR__.'/EditorFixture.php';
+    $db->exec(file_get_contents($root.'/database/migrations/006_editor.sql'));
+    (require $root.'/database/migrations/007_editor_tools.php')($db);
+    $db->exec(file_get_contents($root.'/database/migrations/008_workflow.sql'));
+    $db->exec("UPDATE zw_cms_cases SET title='旧案例', image='', nav_id=9, content='<p>原始正文 &amp; 特殊字符</p><p><img src=\"/static/home/images/icon_line.jpg\" /></p>',status=1,delete_time=NULL WHERE id=1");
+    $db->exec("UPDATE zw_cms_article SET title='旧新闻',image='',content='<p>测试原文</p>',nav_id=11,status=1,delete_time=NULL WHERE id=1");
+    $db->exec("UPDATE zw_cms_article SET status=0,target='merged_article',link='/detail/news3.html' WHERE id=2");
+    $db->prepare("UPDATE zw_cms_article SET title='路线报价',image='',content=?,nav_id=11,status=1,delete_time=NULL WHERE id=4")
+        ->execute(["<p>测试路线</p>\r\n".'<table><thead><tr><th scope="col">路线</th></tr></thead><tbody><tr><th scope="row">天河到番禺</th></tr></tbody></table>']);
+}
 \app\model\Database::init($config['database']);
-$pdo = \app\model\Database::getInstance();
-$pdo->exec('CREATE TABLE IF NOT EXISTS zw_cms_article (id INTEGER, status INTEGER, delete_time INTEGER)');
-$pdo->exec('CREATE TABLE IF NOT EXISTS zw_cms_message (id INTEGER, title TEXT, phone TEXT, status INTEGER, create_time INTEGER, delete_time INTEGER)');
-$pdo->exec('CREATE TABLE IF NOT EXISTS zw_cms_nav (id INTEGER, title TEXT, sort INTEGER)');
-$pdo->exec('CREATE TABLE IF NOT EXISTS zw_cms_cases (id INTEGER PRIMARY KEY,title TEXT,nav_id INTEGER,sketch TEXT,image TEXT,content TEXT,seo_title TEXT,seo_keyword TEXT,seo_content TEXT,sort INTEGER,status INTEGER,state INTEGER,states INTEGER,update_time INTEGER,create_time INTEGER,delete_time INTEGER,browse INTEGER,lang TEXT)');
-if (!$pdo->query('SELECT COUNT(*) FROM zw_cms_cases')->fetchColumn()) {
-    $pdo->exec("INSERT INTO zw_cms_cases (id,title,content,status,sort) VALUES (1,'旧案例','<p>原始正文 &amp; 特殊字符</p><p><img src=\"/static/home/images/icon_line.jpg\" /></p>',0,0)");
-}
-if ($path === '/test-detail') {
-    @mkdir(VIEW_PATH . 'layout', 0755, true);
-    file_put_contents(VIEW_PATH . 'layout/header.php', '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><body>');
-    file_put_contents(VIEW_PATH . 'layout/footer.php', '</body></html>');
-    file_put_contents(VIEW_PATH . 'layout/news_right.php', '');
-    $detail = $pdo->query('SELECT * FROM zw_cms_cases WHERE id=1')->fetch();
-    $assetUrl = function ($url) { return $url; };
-    $banner = '/static/home/images/icon_line.jpg';
-    $classify = $about_news = []; $prev = $next = null;
-    include $root . '/app/view/cases/detail.php';
-    exit;
-}
 (new \app\core\App($config))->run();
